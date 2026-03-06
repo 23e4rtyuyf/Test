@@ -141,7 +141,7 @@ export default function Pantry() {
         </div>
       )}
 
-      <AISuggestionsPanel />
+      <AISuggestionsPanel onAdd={(s) => createMutation.mutate({ name: s.name, category: s.category, quantity: 1, unit: 'pieces' })} />
 
       <PantryItemForm
         open={formOpen}
