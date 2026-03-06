@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import Anthropic from '@anthropic-ai/sdk';
+import { GoogleGenerativeAI } from '@google/generative-ai';
 import db, { parseJsonCols } from '../db';
 import {
   buildRecipePrompt,
@@ -12,7 +12,7 @@ import {
 } from '../ai/prompts';
 
 const router = Router();
-const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY ?? '');
 
 function getProfile(): UserProfileBrief {
   const row: any = db.prepare('SELECT * FROM user_profile WHERE id=1').get();
@@ -29,16 +29,10 @@ function getGoals(): NutrientGoalBrief[] {
     .map(g => ({ ...g, bioavailability_focus: Boolean(g.bioavailability_focus) }));
 }
 
-async function callClaude(prompt: string, expectJson: boolean): Promise<string> {
-  const stream = await client.messages.stream({
-    model: 'claude-opus-4-6',
-    max_tokens: 4096,
-    thinking: { type: 'adaptive' },
-    messages: [{ role: 'user', content: prompt }],
-  });
-  const msg = await stream.finalMessage();
-  const textBlock = msg.content.find((b: any) => b.type === 'text') as any;
-  return textBlock?.text ?? '';
+async function callGemini(prompt: string): Promise<string> {
+  const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+  const result = await model.generateContent(prompt);
+  return result.response.text();
 }
 
 // POST /api/ai/generate-recipe
@@ -51,7 +45,7 @@ router.post('/generate-recipe', async (req: Request, res: Response) => {
     ]);
 
     const prompt = buildRecipePrompt(pantry, goals, profile, req.body);
-    const raw = await callClaude(prompt, true);
+    const raw = await callGemini(prompt);
 
     // Extract JSON from response
     const jsonMatch = raw.match(/\{[\s\S]*\}/);
@@ -71,7 +65,7 @@ router.post('/generate-pitch', async (req: Request, res: Response) => {
   try {
     const { title, description } = req.body;
     const prompt = buildPitchPrompt(title, description);
-    const text = await callClaude(prompt, false);
+    const text = await callGemini(prompt);
     res.json({ pitch: text.trim() });
   } catch (err: any) {
     console.error('generate-pitch error:', err.message);
@@ -88,7 +82,7 @@ router.post('/pantry-suggestions', async (req: Request, res: Response) => {
       Promise.resolve(getGoals()),
     ]);
     const prompt = buildSuggestionPrompt(pantry, profile, goals);
-    const raw = await callClaude(prompt, true);
+    const raw = await callGemini(prompt);
     const jsonMatch = raw.match(/\[[\s\S]*\]/);
     if (!jsonMatch) return res.json([]);
     res.json(JSON.parse(jsonMatch[0]));
@@ -104,7 +98,7 @@ router.post('/expiry-suggestions', async (req: Request, res: Response) => {
     const { items } = req.body; // array of expiring PantryItemBrief
     if (!items?.length) return res.json([]);
     const prompt = buildExpiryPrompt(items);
-    const raw = await callClaude(prompt, true);
+    const raw = await callGemini(prompt);
     const jsonMatch = raw.match(/\[[\s\S]*\]/);
     if (!jsonMatch) return res.json([]);
     res.json(JSON.parse(jsonMatch[0]));
